@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Map ground preview</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 12px/1.4 monospace; }
+  #bar { padding: 4px 8px; background: #1c1c1c; }
+  canvas { display: block; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<div id="bar">loading…</div>
+<canvas id="cv" width="1280" height="720"></canvas>
+<script>
+// Ground preview: draws a map's puzzle tiles the way the game client does - tile (c, r) sits at
+// (c*T, r*T) in the same pixel space iso() returns, camera clamped to the picture, centred on spawn.
+const q = new URLSearchParams(location.search);
+const mapId = q.get('map') || '2022';
+const W = +q.get('w') || 1280;
+const H = +q.get('h') || 720;
+const base = q.get('base') || '';
+const cv = document.getElementById('cv');
+cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+const bar = document.getElementById('bar');
+
+function iso(x, y, ip) {
+  return { x: (x - y) * ip.ax + ip.ox, y: (x + y) * ip.ay + ip.oy };
+}
+
+fetch(base + 'map' + mapId + '.json', { cache: 'no-store' })
+  .then(r => r.json())
+  .then(async m => {
+    const pz = m.puzzle, T = pz.tile || 256;
+    const ip = m.isoPix;
+    const sp = m.spawn || { x: 0, y: 0 };
+    const p = iso(sp.x, sp.y, ip);
+    const bw = pz.cols * T, bh = pz.rows * T;
+    let camX = (bw > W) ? Math.max(0, Math.min(bw - W, p.x - W / 2)) : (bw - W) / 2;
+    let camY = (bh > H) ? Math.max(0, Math.min(bh - H, p.y - H / 2)) : (bh - H) / 2;
+    if (q.get('cx') !== null) camX = +q.get('cx');
+    if (q.get('cy') !== null) camY = +q.get('cy');
+    const c0 = Math.max(0, Math.floor(camX / T)), c1 = Math.min(pz.cols - 1, Math.floor((camX + W) / T));
+    const r0 = Math.max(0, Math.floor(camY / T)), r1 = Math.min(pz.rows - 1, Math.floor((camY + H) / T));
+    const cache = new Map();
+    const load = (n) => new Promise(res => {
+      if (cache.has(n)) return res(cache.get(n));
+      const im = new Image();
+      im.onload = () => { cache.set(n, im); res(im); };
+      im.onerror = () => { cache.set(n, null); res(null); };
+      im.src = pz.dir + n + '.webp';
+    });
+    let asked = 0, missing = 0;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const n = pz.grid[r * pz.cols + c];
+        if (!n) continue;
+        asked++;
+        const im = await load(n);
+        if (!im) { missing++; continue; }
+        ctx.drawImage(im, Math.round(c * T - camX), Math.round(r * T - camY), T, T);
+      }
+    }
+    bar.textContent = 'map ' + m.id + ' ' + (m.name || '') + ' | ' + pz.cols + 'x' + pz.rows + ' tiles of ' + T
+      + ' | cam ' + Math.round(camX) + ',' + Math.round(camY) + ' | drawn ' + asked + ' missing ' + missing
+      + ' | dir ' + pz.dir;
+    window.__previewDone = { map: m.id, asked, missing, camX, camY };
+  })
+  .catch(e => { bar.textContent = 'FAILED: ' + e.message; window.__previewDone = { error: String(e) }; });
+</script>
+</body>
+</html>
